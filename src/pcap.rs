@@ -1,6 +1,15 @@
-use std::{error::Error, fs::File, io::{BufReader, Error, Read, Seek, SeekFrom}};
+use std::{fmt, fs::File, io::{BufReader, Error, Read, Seek, SeekFrom}};
 
 use crate::packets;
+
+#[derive(Debug, Clone)]
+struct PCAPParseError;
+
+impl fmt::Display for PCAPParseError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Input file is not a valid PCAP!")
+    }
+}
 
 struct Version {
     major: u16,
@@ -25,14 +34,20 @@ pub struct PCAP {
 }
 
 impl PCAP {
-    // TODO Return the errors rather than panicking
-    pub fn parse_file(file_path: &str) -> Result<Self, Error> {
-        // The raw error message from here should be sufficiently verbose
-        let f = File::open(file_path)?;
+    pub fn parse_file(file_path: &str) -> Result<Self, PCAPParseError> {
+        let f_res = File::open(file_path).map_err(|_| PCAPParseError);
+        let f = match f_res {
+            Ok(file) => file,
+            Err(e) => return Err(e),
+        };
+
         let mut header_buf = vec![0; 24];
         f.seek(SeekFrom::Start(0));
-        // We want to override the message here, since the raw message won't really describe the underlying problem.
-        f.read_exact(&mut header_buf).expect("Provided file is not a valid PCAP!");
+        let read_res = f.read_exact(&mut header_buf).map_err(|_| PCAPParseError);
+        if read_res.is_err() {
+            return Err(PCAPParseError);
+        }
+
         let mut big_endian = true;
         // TODO Test both LE and BE files
         if header_buf[3] == 0x4D {
@@ -40,14 +55,14 @@ impl PCAP {
         } else if header_buf[3] == 0xD4 {
             big_endian = true;
         } else {
-            return Result::Err();
+            return Err(PCAPParseError);
         }
         let magic = match big_endian {
             true => u32::from_be_bytes(header_buf[0..4].try_into().unwrap()),
             false => u32::from_le_bytes(header_buf[0..4].try_into().unwrap()),
         };
         if magic != 0xA1B2C3D4 {
-            return Result::Err();
+            return Err(PCAPParseError);
         }
 
         let major = match big_endian {
